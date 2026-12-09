@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<title>Lijan Voice</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#12131a;--card:#1c1e29;--ink:#f2f2f5;--mute:#9aa0b4;--acc:#ffb703;--line:#2c2f3f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans Bengali",sans-serif;line-height:1.5}
+.wrap{max-width:560px;margin:0 auto;padding:16px 14px 60px}
+h1{margin:6px 0 2px;font-size:26px;color:var(--acc)}
+.sub{color:var(--mute);margin:0 0 14px;font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+select,textarea{width:100%;background:#12131a;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:15px}
+textarea{min-height:200px;font-family:inherit}
+input[type=range]{width:100%}
+button{background:var(--acc);color:#1b1b1b;border:0;border-radius:12px;padding:12px 10px;font-size:15px;font-weight:700;width:100%;margin-top:8px}
+button.alt{background:#2c2f3f;color:var(--ink)}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.val{float:right;color:var(--ink)}
+#warn{display:none;background:#3a2a10;border:1px solid #7a5a1a;border-radius:10px;padding:10px;font-size:13px;margin-top:8px}
+#view{max-height:260px;overflow:auto;font-size:16px;line-height:1.9}
+#view span{padding:2px 3px;border-radius:6px}
+#view span.on{background:#ffb70344;outline:1px solid var(--acc)}
+#view span.done{color:var(--mute)}
+#stat{font-size:15px;margin-top:8px;min-height:24px}
+.note{font-size:12px;color:var(--mute);margin-top:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Lijan Voice</h1>
+<p class="sub">লেখা পড়ে শোনাবে · ফোনের নিজের ভয়েসে · পুরো ফ্রি</p>
+
+<div class="card">
+<label>পড়ার লেখা</label>
+<textarea id="txt" placeholder="এখানে গল্পের লেখা বসাও"></textarea>
+<div class="row">
+<button class="alt" id="bPaste">📥 পেস্ট</button>
+<button class="alt" id="bClear">🗑 মুছো</button>
+</div>
+<div class="note" id="count"></div>
+</div>
+
+<div class="card">
+<label>ভয়েস</label>
+<select id="voice"></select>
+<div id="warn">বাংলা ভয়েস পাওয়া যায়নি। Android-এ Settings → Google টেক্সট-টু-স্পিচ (বা "Text-to-speech output") → Google Speech Services-এর সেটিংস → ভয়েস ডেটা ইনস্টল → বাংলা (বাংলাদেশ বা ভারত) নামাও। তারপর পেজ রিফ্রেশ করো।</div>
+<label>গতি <span class="val" id="vRate">১.০</span></label>
+<input type="range" id="rate" min="0.5" max="1.6" step="0.05" value="1">
+<label>সুর (পিচ) <span class="val" id="vPitch">১.০</span></label>
+<input type="range" id="pitch" min="0.5" max="1.5" step="0.05" value="1">
+<button class="alt" id="bTest">🔊 ভয়েস পরীক্ষা করো</button>
+</div>
+
+<div class="card">
+<div class="row">
+<button id="bPlay">▶ পড়ো</button>
+<button class="alt" id="bPause">⏸ বিরতি</button>
+<button class="alt" id="bStop">⏹ থামাও</button>
+</div>
+<div id="stat"></div>
+<div id="view" style="display:none;margin-top:8px"></div>
+<div class="note">লেখাটা বাক্য ধরে ধরে পড়া হয়। শেষে মোট কত সময় লাগল দেখাবে, ভিডিওর সময় (১:৩০–১:৪৫) ঠিক আছে কি না যাচাই করতে কাজে লাগবে। এই পেজ থেকে অডিও ফাইল (MP3) বানানো যায় না, ফাইলের জন্য ElevenLabs লাগবে।</div>
+</div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const bn=s=>String(s).replace(/\d/g,d=>'০১২৩৪৫৬৭৮৯'[d]);
+let voices=[],queue=[],idx=0,run=0,active=false,paused=false,t0=0,pausedAt=0,pausedTotal=0,tick=null;
+
+function save(){try{localStorage.setItem('lv',JSON.stringify({t:$('txt').value,v:$('voice').value,r:$('rate').value,p:$('pitch').value}))}catch(e){}}
+function restore(){try{const o=JSON.parse(localStorage.getItem('lv')||'{}');if(o.t)$('txt').value=o.t;if(o.r)$('rate').value=o.r;if(o.p)$('pitch').value=o.p;return o.v}catch(e){return null}}
+let savedVoice=restore();
+
+function loadVoices(){
+  voices=window.speechSynthesis?speechSynthesis.getVoices():[];
+  const sel=$('voice'),cur=sel.value||savedVoice;sel.innerHTML='';
+  const isBn=v=>/^bn/i.test(v.lang)||/bangla|bengali|বাংলা/i.test(v.name);
+  const b=voices.filter(isBn),o=voices.filter(v=>!isBn(v));
+  function grp(label,list){
+    if(!list.length)return;
+    const g=document.createElement('optgroup');g.label=label;
+    list.forEach(v=>{const op=document.createElement('option');op.value=v.voiceURI;op.textContent=v.name+' ('+v.lang+')';g.appendChild(op)});
+    sel.appendChild(g);
+  }
+  grp('বাংলা ভয়েস',b);grp('অন্য ভাষার ভয়েস',o);
+  if(cur&&voices.some(v=>v.voiceURI===cur))sel.value=cur;
+  $('warn').style.display=b.length?'none':'block';
+  if(!voices.length)sel.innerHTML='<option>ভয়েস পাওয়া যায়নি</option>';
+}
+if(window.speechSynthesis){speechSynthesis.onvoiceschanged=loadVoices;loadVoices();setTimeout(loadVoices,600)}
+else $('stat').textContent='এই ব্রাউজারে ভয়েস সাপোর্ট নেই। Chrome ব্যবহার করো।';
+
+function curVoice(){return voices.find(v=>v.voiceURI===$('voice').value)||null}
+function mkUtt(text){
+  const u=new SpeechSynthesisUtterance(text),v=curVoice();
+  if(v){u.voice=v;u.lang=v.lang}else u.lang='bn-BD';
+  u.rate=+$('rate').value;u.pitch=+$('pitch').value;u.volume=1;
+  return u;
+}
+function split(t){return (t.replace(/\r/g,'').match(/[^।?!\n]+[।?!]?/g)||[]).map(s=>s.trim()).filter(Boolean)}
+
+function counts(){
+  const t=$('txt').value,w=t.split(/\s+/).filter(Boolean).length;
+  $('count').textContent=w?('শব্দ: '+bn(w)+' · বাক্য: '+bn(split(t).length)):'';
+}
+function fmt(sec){sec=Math.round(sec);return bn(Math.floor(sec/60))+':'+bn(String(sec%60).padStart(2,'0'))}
+function elapsed(){return ((paused?pausedAt:performance.now())-t0-pausedTotal)/1000}
+function showStat(){ $('stat').textContent=(paused?'⏸ বিরতি · ':'🔊 পড়া হচ্ছে · ')+'বাক্য '+bn(Math.min(idx+1,queue.length))+'/'+bn(queue.length)+' · সময় '+fmt(elapsed()) }
+
+function mark(){
+  [...$('view').children].forEach((s,i)=>{s.className=i<idx?'done':(i===idx?'on':'')});
+  const el=$('view').children[idx];if(el)el.scrollIntoView({block:'nearest'});
+}
+function finish(normal){
+  active=false;paused=false;clearInterval(tick);
+  if(normal){const e=elapsed();$('stat').textContent='✅ পড়া শেষ · মোট সময় '+fmt(e)+' ('+bn(Math.round(e))+' সেকেন্ড)';[...$('view').children].forEach(s=>s.className='done')}
+}
+function next(my){
+  if(my!==run)return;
+  if(idx>=queue.length){finish(true);return}
+  mark();
+  const u=mkUtt(queue[idx]);
+  u.onend=()=>{if(my!==run)return;idx++;next(my)};
+  u.onerror=e=>{if(my!==run)return;if(e.error==='canceled'||e.error==='interrupted')return;idx++;next(my)};
+  speechSynthesis.speak(u);
+}
+function play(){
+  if(!window.speechSynthesis)return;
+  const t=$('txt').value.trim();
+  if(!t){$('stat').textContent='আগে লেখা বসাও';return}
+  speechSynthesis.cancel();run++;
+  queue=split(t);idx=0;active=true;paused=false;pausedTotal=0;t0=performance.now();
+  const v=$('view');v.style.display='block';v.innerHTML='';
+  queue.forEach(s=>{const sp=document.createElement('span');sp.textContent=s+' ';v.appendChild(sp)});
+  clearInterval(tick);tick=setInterval(()=>{if(active)showStat()},300);
+  save();next(run);
+}
+function stop(){run++;try{speechSynthesis.cancel()}catch(e){}finish(false);$('stat').textContent='থামানো হয়েছে'}
+function pauseToggle(){
+  if(!active)return;
+  if(!paused){speechSynthesis.pause();paused=true;pausedAt=performance.now();$('bPause').textContent='▶ চালু করো'}
+  else{speechSynthesis.resume();paused=false;pausedTotal+=performance.now()-pausedAt;$('bPause').textContent='⏸ বিরতি'}
+  showStat();
+}
+
+$('bPlay').onclick=play;
+$('bStop').onclick=stop;
+$('bPause').onclick=pauseToggle;
+$('bTest').onclick=()=>{if(!window.speechSynthesis)return;speechSynthesis.cancel();speechSynthesis.speak(mkUtt('নমস্কার, এটা একটা পরীক্ষা। আপনি কি আমার কথা শুনতে পাচ্ছেন?'))};
+$('bClear').onclick=()=>{stop();$('txt').value='';$('view').style.display='none';$('stat').textContent='';counts();save();$('txt').focus()};
+$('bPaste').onclick=async()=>{
+  try{const t=await navigator.clipboard.readText();if(!t.trim()){$('stat').textContent='ক্লিপবোর্ড খালি';return}$('txt').value=t;counts();save();$('stat').textContent='লেখা বসেছে'}
+  catch(e){$('stat').textContent='পেস্ট অনুমতি পাওয়া যায়নি। বক্সে চেপে ধরে Paste করো।'}
+};
+$('txt').oninput=()=>{counts();save()};
+$('voice').onchange=save;
+$('rate').oninput=()=>{$('vRate').textContent=bn((+$('rate').value).toFixed(2).replace(/0$/,''));save()};
+$('pitch').oninput=()=>{$('vPitch').textContent=bn((+$('pitch').value).toFixed(2).replace(/0$/,''));save()};
+$('rate').oninput();$('pitch').oninput();counts();
+</script>
+</body>
+</html>
